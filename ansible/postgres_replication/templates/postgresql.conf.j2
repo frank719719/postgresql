@@ -1,0 +1,35 @@
+# --- Основные настройки ---
+listen_addresses = 'localhost, {{ listen_ip }}'   # на node2 шаблон перезапишется через переменную
+port = 5432
+max_connections = 100
+
+# --- Логирование ---
+log_directory = 'log'
+log_filename = 'postgresql-%a.log'
+log_rotation_age = 1d
+log_rotation_size = 0
+log_truncate_on_rotation = on
+log_line_prefix = '%m [%p] '
+log_timezone = 'UTC+3'
+timezone = 'UTC+3'
+
+# --- Локаль ---
+datestyle = 'iso, mdy'
+lc_messages = 'en_US.UTF-8'
+lc_monetary = 'en_US.UTF-8'
+lc_numeric = 'en_US.UTF-8'
+lc_time = 'en_US.UTF-8'
+default_text_search_config = 'pg_catalog.english'
+
+# --- WAL ---
+max_wal_size = 1GB
+min_wal_size = 80MB
+wal_level = replica
+
+# --- Репликация ---
+max_wal_senders = 3
+max_replication_slots = 3
+hot_standby = on
+hot_standby_feedback = on
+password_encryption = scram-sha-256
+data_directory = '/var/lib/postgresql/14/main'

@@ -1,0 +1,166 @@
+---
+- name: install base tools
+  apt:
+    name:
+      - python3-pexpect        # <-- БЕЗ .noarch
+      - python3-psycopg2
+      - bash-completion
+      - wget
+      - acl
+    state: present
+    update_cache: true
+
+- name: install barman and postgresql packages on barman
+  apt:
+    name:
+      - barman
+      - barman-cli
+      - postgresql
+    state: present
+    update_cache: true
+  when: ansible_hostname == "barman"
+
+- name: install barman-cli on nodes
+  apt:
+    name:
+      - barman-cli
+    state: present
+    update_cache: true
+  when: ansible_hostname != "barman"
+
+# --- SSH-ключи ---
+- name: generate SSH key for postgres
+  user:
+    name: postgres
+    generate_ssh_key: yes
+    ssh_key_type: rsa
+    ssh_key_bits: 4096
+    force: no
+  when: ansible_hostname == "node1"
+
+- name: generate SSH key for barman
+  user:
+    name: barman
+    shell: /bin/bash
+    generate_ssh_key: yes
+    ssh_key_type: rsa
+    ssh_key_bits: 4096
+    force: no
+  when: ansible_hostname == "barman"
+
+# postgres key -> barman
+- name: fetch postgres public key
+  shell: cat /var/lib/postgresql/.ssh/id_rsa.pub
+  register: pg_ssh_key
+  changed_when: false
+  when: ansible_hostname == "node1"
+
+- name: authorize postgres key on barman
+  delegate_to: barman
+  authorized_key:
+    key: "{{ pg_ssh_key.stdout }}"
+    comment: "node1-postgres"
+    user: barman
+  when: ansible_hostname == "node1"
+
+# barman key -> postgres@node1
+- name: fetch barman public key
+  shell: cat /var/lib/barman/.ssh/id_rsa.pub
+  register: barman_ssh_key
+  changed_when: false
+  when: ansible_hostname == "barman"
+
+- name: authorize barman key on node1 postgres
+  delegate_to: node1
+  authorized_key:
+    key: "{{ barman_ssh_key.stdout }}"
+    comment: "barman"
+    user: postgres
+  when: ansible_hostname == "barman"
+
+# --- Пользователь barman в PostgreSQL ---
+- name: Create barman user
+  become_user: postgres
+  postgresql_user:
+    name: barman
+    password: '{{ barman_user_password }}'
+    role_attr_flags: SUPERUSER
+  when: ansible_hostname == "node1"
+
+# --- pg_hba: barman ---
+- name: Add barman permissions to pg_hba (node1)
+  lineinfile:
+    path: /etc/postgresql/14/main/pg_hba.conf
+    line: "host    all           {{ barman_user }}    {{ barman_ip }}/32    scram-sha-256"
+    insertafter: '^host    replication'
+  when: ansible_hostname == "node1"
+
+- name: Add barman replication permissions to pg_hba (node1)
+  lineinfile:
+    path: /etc/postgresql/14/main/pg_hba.conf
+    line: "host    replication   {{ barman_user }}    {{ barman_ip }}/32    scram-sha-256"
+    insertafter: '^host    replication'
+  when: ansible_hostname == "node1"
+
+# --- Перезапуск node1 ---
+- name: restart postgresql on node1
+  service:
+    name: postgresql
+    state: restarted
+  when: ansible_hostname == "node1"
+
+# --- Тестовая БД и таблица ---
+- name: Create DB otus
+  become_user: postgres
+  postgresql_db:
+    name: otus
+    encoding: UTF-8
+    template: template0
+    state: present
+  when: ansible_hostname == "node1"
+
+- name: Create table test1 in otus
+  become_user: postgres
+  postgresql_table:
+    db: otus
+    name: test1
+    state: present
+  when: ansible_hostname == "node1"
+
+# --- Конфиги barman ---
+- name: copy .pgpass
+  template:
+    src: .pgpass.j2
+    dest: /var/lib/barman/.pgpass
+    owner: barman
+    group: barman
+    mode: '0600'
+  when: ansible_hostname == "barman"
+
+- name: copy barman.conf
+  template:
+    src: barman.conf.j2
+    dest: /etc/barman.conf
+    owner: barman
+    group: barman
+    mode: '0644'
+  when: ansible_hostname == "barman"
+
+- name: copy node1.conf
+  template:
+    src: node1.conf.j2
+    dest: /etc/barman.d/node1.conf
+    owner: barman
+    group: barman
+    mode: '0644'
+  when: ansible_hostname == "barman"
+
+- name: barman switch-wal
+  become_user: barman
+  shell: barman switch-wal node1
+  when: ansible_hostname == "barman"
+
+- name: barman cron
+  become_user: barman
+  shell: barman cron
+  when: ansible_hostname == "barman"
